@@ -985,6 +985,53 @@ def test_choose_action_routes_response_format_and_validates_raw_json_locally(
 
 
 @pytest.mark.parametrize(
+    ("llm_model", "fallback_model", "expected_response_format"),
+    [
+        ("gemini/gemini-2.0-flash", "openai/gpt-4o-mini", {"type": "json_object"}),
+        ("openai/gpt-4o-mini", "gemini/gemini-2.0-flash", ActionChoice),
+    ],
+)
+def test_choose_action_uses_active_model_response_format_after_fallback(
+    monkeypatch,
+    llm_model,
+    fallback_model,
+    expected_response_format,
+):
+    provider_calls = []
+
+    def _raw_json_completion(**kwargs):
+        provider_calls.append(kwargs)
+        return _action_choice_response(
+            json.dumps(
+                {
+                    "name": "local_increment_counter",
+                    "arguments": {"amount": 2},
+                    "rationale": "Use fallback active model response format.",
+                }
+            )
+        )
+
+    monkeypatch.setattr("mesa_llm.module_llm.completion", _raw_json_completion)
+    agent, _ = _make_local_action_choice_agent(llm_model=llm_model)
+    agent.llm.fallback_model = fallback_model
+    agent.llm._switch_to_fallback()
+
+    choice = agent.choose_action("Choose one local action.")
+
+    assert choice == ActionChoice(
+        name="local_increment_counter",
+        arguments={"amount": 2},
+        rationale="Use fallback active model response format.",
+    )
+    assert len(provider_calls) == 1
+    assert provider_calls[0]["model"] == fallback_model
+    _assert_action_selection_response_format(
+        provider_calls[0]["response_format"],
+        expected_response_format,
+    )
+
+
+@pytest.mark.parametrize(
     ("content", "expected_rationale"),
     [
         (
